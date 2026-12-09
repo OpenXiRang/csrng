@@ -1,0 +1,37 @@
+ip: csrng
+contract: { aw: 8, dw: 32 }
+base: 0x10041000
+size: 0x100
+regs:
+  - name: ctrl
+    offset: 0x00
+    desc: Control ([0] enable, [1] irq_en)
+    fields: [{ name: val, width: 32, sw: rw, hw: r, reset: 1 }]
+  - name: seed_in
+    offset: 0x04
+    desc: Additional personalization or seed word
+    fields: [{ name: val, width: 32, sw: rw, hw: r, reset: 0 }]
+  - name: cmd
+    offset: 0x08
+    desc: DRBG command (1=INSTANTIATE, 2=RESEED, 3=GENERATE, 4=UPDATE, 5=UNINSTANTIATE)
+    fields: [{ name: val, width: 32, sw: w, hw: na, swmod: true, wrdata: true, reset: 0 }]
+  - name: genbits
+    offset: 0x0C
+    desc: Generated 32-bit random output word
+    fields: [{ name: val, width: 32, sw: r, hw: w, volatile: true }]
+  - name: sts
+    offset: 0x10
+    desc: Status ([0] cmd_done, [1] fips_valid, [2] err_uninst, [3] instantiated, [23:16] reseed_ctr)
+    fields: [{ name: val, width: 32, sw: r, hw: w, volatile: true }]
+  - name: arch_id
+    offset: 0xF4
+    desc: Architecture identifier
+    fields: [{ name: val, width: 32, sw: r, hw: w, volatile: true }]
+  - name: cap
+    offset: 0xF8
+    desc: Hardware capability mask
+    fields: [{ name: val, width: 32, sw: r, hw: w, volatile: true }]
+  - name: version
+    offset: 0xFC
+    desc: IP version identifier
+    fields: [{ name: val, width: 32, sw: r, hw: w, volatile: true }]

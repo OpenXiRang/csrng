@@ -1,0 +1,122 @@
+package Csrng(
+  CsrngCfg(..),
+  CsrngIfc(..),
+  mkCsrng
+) where
+
+import ConfigReg
+import RegIf
+import CsrngRegs
+
+struct CsrngCfg =
+  fipsMode :: Bool
+
+interface (CsrngIfc :: # -> # -> # -> *) aw dw seedWords =
+  regs :: RegIf aw dw
+  irq  :: Bool {-# always_ready #-}
+
+mkCsrngPair :: (IsModule m c, Bits a sa) => a -> m (Reg a, Reg a)
+mkCsrngPair v = do
+  arr :: Array (Reg a) <- mkCReg 2 v
+  return (primSelectFn noPosition arr 0, primSelectFn noPosition arr 1)
+
+rotl32 :: Bit 32 -> Bit 5 -> Bit 32
+rotl32 x r = (x << r) | (x >> ((32 :: Bit 6) - zeroExtend r))
+
+drbgMix :: Bool -> Bit 32 -> Bit 32 -> Bit 32 -> (Bit 32, Bit 32)
+drbgMix fips key ctr addIn =
+  let c1  :: Bit 32 = ctr + 1
+      k1  :: Bit 32 = (rotl32 key 7) ^ (rotl32 addIn 13) ^ c1 ^ (if fips then 0x9E3779B9 else 0xA5A55A5A)
+      out :: Bit 32 = (k1 + rotl32 c1 11) ^ (k1 >> 5)
+  in (k1, out)
+
+mkCsrng :: (IsModule m c, Mul (TDiv dw 8) 8 dw, Add _a 8 aw, Add _w0 32 dw) =>
+           CsrngCfg -> m (CsrngIfc aw dw seedWords)
+mkCsrng cfg =
+  module
+    r :: CsrngRegsIfc aw dw <- liftModule mkCsrngRegs
+
+    let nWords :: Integer = valueOf seedWords
+        nw16   :: Bit 16 = fromInteger nWords
+
+    instR   :: Reg Bool     <- mkConfigReg False
+    errR    :: Reg Bool     <- mkConfigReg False
+    doneR   :: Reg Bool     <- mkConfigReg False
+    keyR    :: Reg (Bit 32) <- mkConfigReg 0
+    ctrR    :: Reg (Bit 32) <- mkConfigReg 0
+    reseedR :: Reg (Bit 8)  <- mkConfigReg 0
+    outR    :: Reg (Bit 32) <- mkConfigReg 0
+
+    (cmdP0, cmdP1) <- mkCsrngPair False
+    (cmdV0, cmdV1) <- mkCsrngPair (0 :: Bit 8)
+
+    let rf :: RegIf aw dw =
+          interface RegIf
+            access req = do
+              let a :: Bit 8 = truncate req.addr
+              if req.write && r.ctrl[0:0] == 1 then action
+                let v :: Bit 32 = truncate req.wdata
+                if a == 0x08 && v[7:0] /= 0 then action
+                  cmdP1 := True
+                  cmdV1 := v[7:0]
+                else noAction
+              else noAction
+              r.regs.access req
+
+    rules
+      {-# ASSERT fire when enabled #-}
+      {-# ASSERT no implicit conditions #-}
+      "drive_regs": when True ==> action
+        r.arch_id_in 0x06000081
+        r.cap_in ((0 :: Bit 15) ++ pack cfg.fipsMode ++ nw16)
+        r.version_in 0x00010000
+        r.genbits_in outR
+        r.sts_in ((0 :: Bit 8) ++ reseedR ++ (0 :: Bit 12) ++ pack instR ++ pack errR ++ pack (cfg.fipsMode && instR) ++ pack doneR)
+
+      "step_csrng": when True ==> action
+        if cmdP0 then action
+          cmdP0 := False
+          let c :: Bit 8 = cmdV0
+          if c == 1 then action
+            let (nk, _) = drbgMix cfg.fipsMode (0x517CC1B7 ^ zeroExtend nw16) 0 r.seed_in
+            instR   := True
+            errR    := False
+            doneR   := True
+            keyR    := nk
+            ctrR    := 1
+            reseedR := 1
+            outR    := 0
+          else if c == 5 then action
+            instR   := False
+            errR    := False
+            doneR   := True
+            keyR    := 0
+            ctrR    := 0
+            reseedR := 0
+            outR    := 0
+          else if not instR then action
+            errR  := True
+            doneR := True
+            outR  := 0
+          else if c == 2 || c == 4 then action
+            let (nk, _) = drbgMix cfg.fipsMode keyR ctrR r.seed_in
+            keyR    := nk
+            ctrR    := ctrR + 1
+            reseedR := if c == 2 then reseedR + 1 else reseedR
+            errR    := False
+            doneR   := True
+          else if c == 3 then action
+            let (nk, ob) = drbgMix cfg.fipsMode keyR ctrR r.seed_in
+            keyR  := nk
+            ctrR  := ctrR + 1
+            outR  := ob
+            errR  := False
+            doneR := True
+          else action
+            errR  := True
+            doneR := True
+        else noAction
+
+    interface
+      regs = rf
+      irq  = doneR && (r.ctrl[1:1] == 1)

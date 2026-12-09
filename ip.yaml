@@ -1,0 +1,57 @@
+name: csrng
+version: 0.1.0
+spec: '0.3'
+kind: ip
+lang: bh
+identity:
+  slug: csrng-xirang-bsv
+  display_name: Cryptographic CTR_DRBG CSRNG
+  summary: OpenTitan CSRNG-inspired instantiate, reseed, generate, update, and uninstantiate DRBG core in Bluespec Haskell.
+  category: security
+  subcategories:
+  - rng
+  - drbg
+  ip_family: csrng
+  integration_profile:
+  - apb4-slave
+  maturity: simulated
+contract:
+  version: 1
+  ctrl:
+    shape: flat
+    aw: 8
+    dw: 32
+  irq:
+  - name: irq
+    kind: level
+params:
+  seedWords:
+    type: int
+    default: 4
+    range: [4, 12]
+features:
+  fipsMode:
+    type: bool
+    default: true
+    desc: Enforce FIPS-compliant CTR_DRBG mixing and tracking bit
+test:
+  unused:
+  - cmd_wr
+  - cmd_wr_val
+  extra:
+  - seedWords: 8
+    fipsMode: false
+  - seedWords: 12
+    fipsMode: true
+emit:
+- kind: bsv
+  package: Csrng
+  module: mkCsrng
+  config_type: CsrngCfg
+  interface: CsrngIfc
+  ctrl: regs
+- kind: verilog-flat
+  bus: apb4
+deps:
+  hwcore: ^0.1
+  amba: ^0.1
